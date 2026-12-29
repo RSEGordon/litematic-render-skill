@@ -1,4 +1,5 @@
 """White linework and sheet annotations for the 2.0.1 client assembler."""
+from functools import lru_cache
 import math
 
 import numpy as np
@@ -105,33 +106,67 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _caption(draw, key, box, blocked, limit, fonts, cut, span):
-    x, y, w, h = box
+@lru_cache(maxsize=2048)
+def _ink_box(font, text):
+    """Bounds of visible strokes relative to Pillow's default text origin."""
+    mask, (x, y) = font.getmask2(text, mode="L")
+    if not mask.getbbox():
+        return (0, 0, 0, 0)
+    # Ignore faint antialias fringes and full-width punctuation side bearings.
+    ink = Image.frombytes("L", mask.size, bytes(mask)).point([0]*96+[255]*160)
+    l, t, r, b = ink.getbbox() or mask.getbbox()
+    return x+l, y+t, x+r, y+b
+
+
+def ink_width(font, text):
+    left, _, right, _ = _ink_box(font, text)
+    return right-left
+
+
+def draw_ink(draw, xy, text, font, fill, align="left"):
+    """Place mixed fonts by their visible centre line and chosen horizontal edge."""
+    left, top, right, bottom = _ink_box(font, text)
+    anchor = {"left": left, "center": (left+right)/2, "right": right}[align]
+    x, y = xy
+    draw.text((round(x-anchor), round(y-(top+bottom)/2)), text, font=font, fill=fill)
+
+
+def _caption_row(draw, row, occupied, limit, fonts, cut):
+    """Fit the entire row before drawing, so differently cropped views stay aligned."""
     cjk, latin = fonts
-    name, direction = LABELS[key]
-    if key == "axon_ul" and cut:
-        name = "局部剖视"
-    # Compact fallbacks keep narrow, tall and very long views from colliding.
-    for size, sign in ((26, direction), (22, direction), (21, ""), (17, direction), (17, ""), (15, "")):
+    top = min(y for _, y, _, _ in row.values())
+    bottom = max(y+h for _, y, _, h in row.values())
+    for size, signs in ((26, True), (22, True), (21, False), (17, True), (17, False), (15, False)):
         label, axis = cjk(size, True), latin(round(size*.84), True)
-        lw, aw = draw.textlength(name, label), draw.textlength(sign, axis)
-        width = math.ceil(lw + aw + (28 if sign else 0))
-        pad = width//2+5
-        if pad*2 > span:
-            continue
-        dx = max(limit[0]+pad, min(limit[2]-pad, x+w//2))
         gap = 25 if size > 21 else (20 if size > 17 else 17)
-        for cy in (y+h+gap, y-gap, y+h+51, y-51):
-            r = (dx-pad, cy-size//2-4, dx+pad, cy+size//2+4)
-            if r[1] < limit[1] or r[3] > limit[3] or any(_overlap(r, q) for q in blocked):
-                continue
-            x0 = dx-width//2
-            draw.text((x0, cy), name, font=label, fill=INK, anchor="lm")
-            if sign:
-                split = round(x0+lw+14)
-                draw.line((split, cy-8, split, cy+8), fill=DIM, width=1)
-                draw.text((split+14, cy), sign, font=axis, fill=DIM, anchor="lm")
-            return r
+        items = {}
+        for key, (x, _, w, _) in row.items():
+            name, sign = LABELS[key]
+            if cut and key == "axon_ul":
+                name = "局部剖视"
+            lw = ink_width(label, name)
+            width = lw + (29 + ink_width(axis, sign) if signs else 0)
+            x0 = max(limit[0]+5, min(limit[2]-5-width, round(x+(w-width)/2)))
+            items[key] = x0, width, name, lw, sign
+        for cy in (bottom+gap, top-gap, bottom+51, top-51):
+            boxes = {}
+            for key, (x0, width, name, lw, sign) in items.items():
+                half = math.ceil(size/2)+4
+                r = (x0-5, cy-half, x0+width+5, cy+half)
+                if (r[0] < limit[0] or r[1] < limit[1] or r[2] > limit[2] or r[3] > limit[3]
+                        or any(_overlap(r, q) for q in occupied)
+                        or any(_overlap(r, q) for q in boxes.values())):
+                    break
+                boxes[key] = r
+            else:
+                for x0, _, name, lw, sign in items.values():
+                    draw_ink(draw, (x0, cy), name, label, INK)
+                    if signs:
+                        split = x0+lw+14
+                        draw.line((split, cy-8, split, cy+7), fill=DIM, width=1)
+                        draw_ink(draw, (split+15, cy), sign, axis, DIM)
+                return boxes
+    return {}
 
 
 def _dimension(draw, a, b, edge, axis, value, font, vertical=False):
@@ -140,13 +175,15 @@ def _dimension(draw, a, b, edge, axis, value, font, vertical=False):
     center = (a+b)//2
     def point(u, v):
         return (v, u) if vertical else (u, v)
-    half = math.ceil(draw.textlength(text, font)/2)+8
+    l, t, r, btm = _ink_box(font, text)
+    half = math.ceil(((btm-t) if vertical else (r-l))/2)+8
     for end, sign in ((a, 1), (b, -1)):
         draw.line([point(end, edge-4), point(end, axis-6)], fill=DIM, width=1)
-        draw.line([point(end, axis), point(center-sign*half, axis)], fill=DIM, width=2)
+        lo, hi = sorted((end, center-sign*half))
+        draw.rectangle([point(lo, axis-1), point(hi, axis)], fill=DIM)
         draw.polygon([point(end, axis), point(end+sign*12, axis-3),
                       point(end+sign*12, axis+3)], fill=DIM)
-    draw.text(point(center, axis), text, font=font, fill=DIM, anchor="mm")
+    draw_ink(draw, point(center, axis), text, font, DIM, "center")
 
 
 def header_space(width):
@@ -154,20 +191,26 @@ def header_space(width):
     return min(440, (width-160)//2)
 
 
-def annotate(draw, sheet, fonts, bar_end):
+def annotate(draw, sheet, fonts, bar_end, title_y=116):
     placements, bottom = sheet["placements"], sheet["drawing_bottom"]
     occupied = [(x-3, y-3, x+w+3, y+h+3) for x, y, w, h in placements.values()]
     occupied.append((66, bottom+42, bar_end+10, bottom+98))
     limits = (38, 174, sheet["canvas_w"]-38, bottom+96)
     labels = {}
-    for key, box in placements.items():
-        x, y, w, h = box
-        span = min([abs(x+w//2-u-v//2) for k, (u,t,v,_) in placements.items()
-                    if k != key and y == t] or [sheet["canvas_w"]])
-        r = _caption(draw, key, box, occupied, limits, fonts, "cutaway" in sheet, span)
-        if r:
-            occupied.append(r)
-            labels[key] = r
+    rows = (("left", "front", "right", "back"), ("top",), ("bottom",),
+            ("axon_ul", "axon_ur"), ("axon_ll", "axon_lr"))
+    for keys in rows:
+        row = {k: placements[k] for k in keys if k in placements}
+        if not row:
+            continue
+        boxes = _caption_row(draw, row, occupied, limits, fonts, "cutaway" in sheet)
+        if not boxes and len(row) > 1:
+            # Extreme proportions can leave space on opposite sides of the views.
+            for key, box in row.items():
+                boxes.update(_caption_row(draw, {key: box}, occupied+list(boxes.values()),
+                                          limits, fonts, "cutaway" in sheet))
+        occupied.extend(boxes.values())
+        labels.update(boxes)
     dims = sheet.get("dims")
     if not dims:
         return labels
@@ -192,5 +235,5 @@ def annotate(draw, sheet, fonts, bar_end):
     width = sheet["canvas_w"]
     room = header_space(width) - 20
     size = min(24, math.floor(24*room/draw.textlength(title, cjk(24))))
-    draw.text((width-80, 130), title, fill=DIM, font=cjk(max(size, 10)), anchor="rm")
+    draw_ink(draw, (width-80, title_y), title, cjk(max(size, 10)), DIM, "right")
     return labels

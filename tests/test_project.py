@@ -92,3 +92,51 @@ class PatchedProject(unittest.TestCase):
                         self.assertIn("+X", words)
                     elif z == 2117:
                         self.assertTrue(any("Z 2117" in word for word in words))
+
+    def test_ink_alignment(self):
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory(prefix="lrs type ") as tmp:
+            poc = project(Path(tmp), Path(os.environ["LRS_TEST_REPO"]))
+            a = runpy.run_path(str(poc / "tools/litematic_render_ui/assemble_sheet_2.0.1.py"))
+            # Same centre, different crop heights. Verify rendered glyphs, not
+            # just the coordinates passed into the drawing library.
+            slots = {"axon_ll": (100, 250, 280, 142), "axon_lr": (620, 243, 280, 156)}
+            sheet = dict(canvas_w=1000, canvas_h_no_materials=584, drawing_bottom=399,
+                         max_span=80, k=9, placements=slots)
+            views = {k: Image.new("RGBA", (w, h)) for k, (_, _, w, h) in slots.items()}
+            im = a["assemble_style"]("blueprint", views, [], [], "【站台】", "Author", False, sheet)
+            red = im.getchannel("R").point([0]*115+[255]*141)
+
+            def centre(box):
+                return (box[0]+box[2])/2, (box[1]+box[3])/2
+
+            title = red.crop((40, 60, 600, 144)).getbbox()
+            author = red.crop((40, 144, 600, 190)).getbbox()
+            self.assertAlmostEqual(40+title[0], 80, delta=1)
+            self.assertAlmostEqual(40+author[0], 80, delta=1)
+            for cx in (240, 760):
+                label = red.crop((cx-140, 400, cx+140, 440))
+                x, y = centre(label.getbbox())
+                self.assertAlmostEqual(x, 140, delta=1)
+                self.assertAlmostEqual(y, 24, delta=1)
+                words = label.crop((0, 0, 140, 40)).getbbox()
+                axes = label.crop((170, 0, 280, 40)).getbbox()
+                self.assertAlmostEqual(centre(words)[1], centre(axes)[1], delta=1)
+
+            # Different digit counts and punctuation must have the same ink
+            # edges on each row, vertically centred on their icon plates.
+            items = [{"name": "【石】", "count": 1}, {"name": "铁轨", "count": 2048}]
+            panel = Image.new("RGBA", (410, 250))
+            draw = ImageDraw.Draw(panel)
+            layout = a["panel_layout"](items, 410, draw, a["cjk_font"](24))
+            self.assertEqual(layout["columns"], 1)
+            a["draw_panel"](panel, 0, 0, 410, layout, items, {}, "blueprint")
+            red = panel.getchannel("R").point([0]*110+[255]*146)
+            for y in (72, 132):
+                name = red.crop((85, y, 250, y+53)).getbbox()
+                count = red.crop((250, y, 390, y+53)).getbbox()
+                self.assertAlmostEqual(85+name[0], 89, delta=1)
+                self.assertAlmostEqual(250+count[2], 384, delta=1)
+                for box in (name, count):
+                    self.assertAlmostEqual(centre(box)[1], 26.5, delta=1)

@@ -365,7 +365,7 @@ index bce453c..21087a1 100644
      "BlockModelLighterCacheMixin",
      "FluidRendererMixin",
 diff --git a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
-index e602d7a..a3ad14f 100644
+index e602d7a..bb94eea 100644
 --- a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
 +++ b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
 @@ -23,6 +23,7 @@ from __future__ import annotations
@@ -380,7 +380,7 @@ index e602d7a..a3ad14f 100644
  import numpy as np
  from PIL import Image, ImageDraw, ImageFont
 
-+from blueprint_lines import annotate, blueprint_effect, header_space, sheet_view
++from blueprint_lines import annotate, blueprint_effect, draw_ink, header_space, ink_width, sheet_view
 +
  try:
      from scipy import ndimage
@@ -466,7 +466,60 @@ index e602d7a..a3ad14f 100644
  # ---------------- 图标图集切片 ----------------
  def slice_icons(atlas_path, item_count: int, columns: int = 20):
      """从 ItemAtlas 图集按网格位置切出每个物品图标（行主序）。返回 list[Image] 或 None。"""
-@@ -722,6 +684,21 @@ def load_views(views_dir: Path):
+@@ -510,7 +472,7 @@ def panel_layout(materials, panel_w: int, draw: ImageDraw.ImageDraw, body_font):
+         base = total // cand
+         if base <= 0:
+             continue
+-        ok = all((base - icon - PANEL_ICON_TEXT_GAP - PANEL_QTY_GAP - qw) >= PANEL_MIN_NAME
++        ok = all((base - icon - 2 * PANEL_ICON_PAD - PANEL_ICON_TEXT_GAP - PANEL_QTY_GAP - qw) >= PANEL_MIN_NAME
+                  for qw in qwidths)
+         if ok:
+             chosen = cand
+@@ -565,8 +527,8 @@ def draw_panel(canvas: Image.Image, x: int, y: int, panel_w: int, layout: dict,
+                             fill=panel_bg)
+     g.rounded_rectangle((x, y, x + panel_w * sc - 1, y + panel_h - 1), radius=radius,
+                         outline=panel_border, width=max(1, round(1.7 * sc)))
+-    g.text((x + padding, y + padding + PANEL_TITLE_FONT * sc), "Materials",
+-           font=title_font, fill=text_color, anchor="ls")
++    draw_ink(g, (x + padding, y + padding + PANEL_TITLE_FONT * sc / 2),
++             "Materials", title_font, text_color)
+
+     heading_index = layout["heading_index"]
+     main_rows = layout["main_rows"]
+@@ -574,10 +536,8 @@ def draw_panel(canvas: Image.Image, x: int, y: int, panel_w: int, layout: dict,
+     icon_map = icons or {}
+     for i, entry in enumerate(materials):
+         if entry.get("heading"):
+-            base_y = (y + padding + title_gap + main_rows * row_h
+-                      + min(row_h - 9 * sc, PANEL_TITLE_FONT * sc))
+-            g.text((x + padding, base_y), entry.get("name", ""), font=heading_font,
+-                   fill=text_color, anchor="ls")
++            center_y = y + padding + title_gap + main_rows * row_h + plate / 2
++            draw_ink(g, (x + padding, center_y), entry.get("name", ""), heading_font, text_color)
+             continue
+         in_other = heading_index >= 0 and i > heading_index
+         section_index = i - heading_index - 1 if in_other else i
+@@ -597,15 +557,13 @@ def draw_panel(canvas: Image.Image, x: int, y: int, panel_w: int, layout: dict,
+                 ic = ic_img.resize((int(icon_size), int(icon_size)), Image.NEAREST)
+                 canvas.alpha_composite(ic, (int(col_x + icon_pad), int(cell_y + icon_pad)))
+         text_x = col_x + plate + PANEL_ICON_TEXT_GAP * sc
+-        baseline = cell_y + round(24 * S * sc)
++        center_y = cell_y + plate / 2
+         quantity = str(entry.get("count", 0))
+         col_right = col_x + layout["widths"][column] * sc
+-        qw = text_w(g, quantity, body_font)
+-        qty_x = col_right - qw
+-        avail = max(10, qty_x - PANEL_QTY_GAP * sc - text_x)
++        avail = max(10, col_right - ink_width(body_font, quantity) - PANEL_QTY_GAP * sc - text_x)
+         name = fit_text(g, entry.get("name", ""), body_font, avail)
+-        g.text((text_x, baseline), name, font=body_font, fill=text_color, anchor="ls")
+-        g.text((qty_x, baseline), quantity, font=body_font, fill=text_color, anchor="ls")
++        draw_ink(g, (text_x, center_y), name, body_font, text_color)
++        draw_ink(g, (col_right, center_y), quantity, body_font, text_color, "right")
+     return panel_h
+
+
+@@ -722,6 +680,21 @@ def load_views(views_dir: Path):
      return views
 
 
@@ -488,19 +541,23 @@ index e602d7a..a3ad14f 100644
  def assemble_style(style: str, views, materials, icons, title, author,
                     include_materials: bool, sheet: dict) -> Image.Image:
      bp = style == "blueprint"
-@@ -744,6 +721,11 @@ def assemble_style(style: str, views, materials, icons, title, author,
+@@ -743,35 +716,41 @@ def assemble_style(style: str, views, materials, icons, title, author,
+     for gy in range(0, height + 1, GRID):
          g.rectangle((0, gy, canvas_w - 1, gy + step - 1), fill=grid + (255,))
 
-     # 标题 / 副标题（与旧版同基线公式）
-+    if bp and sheet.get("dims"):
-+        room = canvas_w - 2*MARGIN - header_space(canvas_w)
-+        title = fit_text(g, title, cjk_font(round(34*S), True), room)
-+        if author:
-+            author = fit_text(g, author, cjk_font(round(20*S)), room-32)
-     g.text((MARGIN, MARGIN + round(34 * S) + round(4 * S)), title,
-            font=cjk_font(round(34 * S), bold=True), fill=title_color, anchor="ls")
+-    # 标题 / 副标题（与旧版同基线公式）
+-    g.text((MARGIN, MARGIN + round(34 * S) + round(4 * S)), title,
+-           font=cjk_font(round(34 * S), bold=True), fill=title_color, anchor="ls")
++    # Align visible strokes, including titles that start with full-width brackets.
++    room = canvas_w - 2*MARGIN - (header_space(canvas_w) if bp and sheet.get("dims") else 0)
++    title_font, author_font = cjk_font(round(34*S), True), cjk_font(round(20*S))
++    title_y = MARGIN + (36 if author else 54)
++    draw_ink(g, (MARGIN, title_y), fit_text(g, title, title_font, room), title_font, title_color)
      if author:
-@@ -753,25 +735,27 @@ def assemble_style(style: str, views, materials, icons, title, author,
+-        g.text((MARGIN, MARGIN + round(34 * S) + round(20 * S) + round(11 * S)), f"· {author}",
+-               font=cjk_font(round(20 * S)), fill=sub_color, anchor="ls")
++        draw_ink(g, (MARGIN, MARGIN+81), fit_text(g, author, author_font, room), author_font, sub_color)
+
      # 比例尺（niceScaleBar，每格 k 像素）
      blocks = nice_scale_bar(sheet["max_span"])
      bar_px = _jround(blocks * sheet["k"])
@@ -513,8 +570,11 @@ index e602d7a..a3ad14f 100644
      g.line((bar_x + bar_px, bar_y - tick, bar_x + bar_px, bar_y + tick), fill=bar_color, width=3)
 -    g.text((bar_x, bar_y - round(14 * S)), f"{blocks} blocks",
 -           font=latin_font(round(19 * S)), fill=bar_color, anchor="ls")
-+    g.text((bar_x, bar_y - round(14 * S)), f"{blocks} 格" if bp else f"{blocks} blocks",
-+           font=(cjk_font if bp else latin_font)(round(19 * S)), fill=bar_color, anchor="ls")
++    bar_text = f"{blocks} 格" if bp else f"{blocks} blocks"
++    bar_font = (cjk_font if bp else latin_font)(round(19 * S))
++    bar_width = ink_width(bar_font, bar_text)
++    bar_label_x = bar_x + max(0, (bar_px - bar_width) / 2)
++    draw_ink(g, (bar_label_x, bar_y - 32), bar_text, bar_font, bar_color)
 
      # 视图（10-13: 正投影按各自原始 px/格 等比还原到 k 后居中; axon 沿用统一缩放比例）
      for key, (x, y, w, h) in sheet["placements"].items():
@@ -533,11 +593,11 @@ index e602d7a..a3ad14f 100644
 +            im2 = im.resize(target or (w, h), Image.LANCZOS)
 +        canvas.alpha_composite(im2, (x + (w - im2.width) // 2, y + (h - im2.height) // 2))
 +    if bp:
-+        annotate(g, sheet, (cjk_font, latin_font), bar_x + bar_px)
++        annotate(g, sheet, (cjk_font, latin_font), bar_x + max(bar_px, bar_width), title_y)
 
      # 材料面板
      if include_materials and materials:
-@@ -910,6 +894,7 @@ def main():
+@@ -910,6 +889,7 @@ def main():
      draw0 = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
      sheet = build_sheet_layout(dims[0], dims[1], dims[2], axon_raw, materials, draw0,
                                 cjk_font(PANEL_BODY_FONT))
@@ -545,7 +605,7 @@ index e602d7a..a3ad14f 100644
      print(f"[assemble] dims={dims} k={sheet['k']:.4f} canvas={sheet['canvas_w']}x{sheet['canvas_h']} "
            f"drawing_bottom={sheet['drawing_bottom']}")
      for key, (x, y, w, h) in sheet["placements"].items():
-@@ -918,9 +903,24 @@ def main():
+@@ -918,9 +898,24 @@ def main():
      # 1) 纸图 + 蓝图（含/不含材料）
      paper_full = assemble_style("paper", views, materials, icons, title, author, True, sheet)
      paper_nm = assemble_style("paper", views, materials, icons, title, author, False, sheet)
@@ -573,7 +633,7 @@ index e602d7a..a3ad14f 100644
      bp_full = assemble_style("blueprint", bp_views, materials, icons, title, author, True, sheet)
      bp_nm = assemble_style("blueprint", bp_views, materials, icons, title, author, False, sheet)
 
-@@ -948,6 +948,7 @@ def main():
+@@ -948,6 +943,7 @@ def main():
      for key, fname in VIEW_FILES.items():
          name = MCOO_NAMES[key]
          views[key].save(task_dir / f"mcoo_{name}_paper.png")
