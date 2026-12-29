@@ -47,3 +47,27 @@ class BlueprintLines(unittest.TestCase):
         low, high = profile(2), profile(8)
         self.assertGreater(high.max(), 180)
         self.assertLess(np.abs(low-high).max(), 22)
+
+    def test_dense_depth_preserves_silhouette_and_sparse_steps(self):
+        # Closely spaced height changes on the left, one isolated step on the right.
+        im = Image.new("RGBA", (192, 80), "white")
+        im.paste((45, 55, 70, 255), (48, 0, 192, 80))
+        depth = Image.new("L", im.size)
+        depth.paste(255, (0, 0, 96, 80))
+        depth.paste(255, (150, 0, 152, 80))
+        lines = np.asarray(blueprint_effect(im, depth=depth))[:, :, 3]
+        self.assertGreater(lines[40, 0], 200)
+        self.assertLess(lines[40, 20:36].max(), 10)
+        self.assertGreater(lines[40, 45:51].max(), 200)
+        self.assertGreater(lines[40, 150], 210)
+        self.assertEqual(depth.getpixel((25, 40)), 255)
+
+    def test_dense_filter_has_no_strip_seams(self):
+        rng = np.random.default_rng(41)
+        im = Image.fromarray(rng.integers(0, 256, (801, 120, 4), dtype=np.uint8))
+        depth = Image.new("L", im.size, 255)
+        base = np.asarray(blueprint_effect(im, depth=depth))
+        # Move filter strip boundaries relative to the same source pixels.
+        crop = (0, 90, 120, 801)
+        shifted = np.asarray(blueprint_effect(im.crop(crop), depth=depth.crop(crop)))
+        np.testing.assert_array_equal(base[150:], shifted[60:])

@@ -2,14 +2,19 @@
 import math
 
 import numpy as np
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 from scipy import ndimage as ndi
 
 
-def _blueprint_strip(img, *, overview=False):
+def _blueprint_strip(img, *, overview=False, dense=None):
     """Work in premultiplied colour. Transparent RGB never contributes a line."""
-    pix = np.asarray(img.convert("RGBa"), dtype=np.float32)
-    alpha = pix[..., 3]
+    colour = img.convert("RGBa")
+    if dense is not None and dense.getbbox():
+        # Prefer larger colour contours where individual steps merge into a
+        # solid white patch. Keep the original alpha for silhouette and glass.
+        colour.paste(colour.filter(ImageFilter.GaussianBlur(2.2)), mask=dense)
+    pix = np.asarray(colour, dtype=np.float32)
+    alpha = np.asarray(img.getchannel("A"), dtype=np.float32)
 
     def slope(channel, sigma):
         channel = ndi.gaussian_filter(channel, sigma, truncate=3)
@@ -44,21 +49,28 @@ def _blueprint_strip(img, *, overview=False):
 
 def blueprint_effect(img, *, overview=False, depth=None):
     """Keep the exact native grid for transparent overlays. Limit 4K memory."""
-    result = Image.new("RGBA", img.size)
-    for y in range(0, img.height, 384):
-        end = min(img.height, y+384)
-        # Extra rows cover Gaussian, Sobel and local peak support.
-        a, b = max(0, y-10), min(img.height, end+10)
-        strip = _blueprint_strip(img.crop((-3, a-3, img.width+3, b+3)), overview=overview)
-        result.paste(strip.crop((3, y-a+3, img.width+3, end-a+3)), (0, y))
+    dense = None
     if depth is not None:
-        # Depth masks come from the matching OpenGL attachment, in the original
-        # pixel grid. Accumulate their coverage before reducing a sheet slot.
+        # Measure actual coverage before compensating for downsampling. In a
+        # 25 px window, fade detail from half covered to three quarters covered.
         factor = depth.width / img.width
         if depth.size != img.size:
             depth = depth.resize(img.size, Image.Resampling.BILINEAR)
+        dense = depth.filter(ImageFilter.BoxBlur(12)).point(lambda v: max(0, min(255, 4*(v-128))))
         weight = max(1., factor) * .95
         depth = depth.point(lambda v: min(238, round(weight*v)))
+        depth.paste(0, mask=dense)
+
+    result = Image.new("RGBA", img.size)
+    for y in range(0, img.height, 384):
+        end = min(img.height, y+384)
+        # Extra rows cover both Gaussian filters, Sobel and local peak support.
+        a, b = max(0, y-16), min(img.height, end+16)
+        box = (-3, a-3, img.width+3, b+3)
+        strip = _blueprint_strip(img.crop(box), overview=overview,
+                                 dense=dense.crop(box) if dense is not None else None)
+        result.paste(strip.crop((3, y-a+3, img.width+3, end-a+3)), (0, y))
+    if depth is not None:
         result.putalpha(ImageChops.lighter(result.getchannel("A"), depth))
     return result
 
