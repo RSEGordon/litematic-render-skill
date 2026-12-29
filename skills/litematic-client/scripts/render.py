@@ -174,6 +174,8 @@ def cli():
     parser.add_argument("--repo", type=Path, help="已有上游 Git 仓库")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--inspect", action="store_true", help="只检查尺寸、数据和渲染路线")
+    parser.add_argument("--cutaway", choices=("auto", "off"), default="auto",
+                        help="有内部空间时，把蓝图左上角换为剖开视角。off 保留外观图")
     parser.add_argument("--engine", choices=("auto", "world", "sparse"), default="auto",
                         help="自动选择、原版世界放置、客户端稀疏网格")
     parser.add_argument("--capture-size", type=int, choices=(2048, 4096), default=2048,
@@ -222,7 +224,7 @@ def capture(poc, args, plan, log):
     cmd += [shutil.which("java", path=env["PATH"]), "-cp", "gradle/wrapper/gradle-wrapper.jar",
             "org.gradle.wrapper.GradleWrapperMain", "--no-daemon", "runClient",
             f"-PlrsEngine={engine}", f"-PlrsSize={args.capture_size}", f"-PlrsHeap={args.heap_gib}",
-            f"-PlrsDistance={plan['distance_chunks']}"]
+            f"-PlrsDistance={plan['distance_chunks']}", f"-PlrsCutaway={args.cutaway}"]
     if args.offline:
         cmd.append("--offline")
     cmd.append("--args=--title Render --author Unknown --width 1024 --height 1024 "
@@ -251,6 +253,7 @@ def capture(poc, args, plan, log):
 def view_scales(report):
     matches = re.findall(r"WIKI_SPIKE_VIEW name=(\w+) .*?pxPerBlock=([\d.eE+-]+)", report)
     scales = {name.removesuffix("_fix"): float(scale) for name, scale in matches}
+    scales.pop("cutaway", None)
     if set(scales) != VIEWS or not all(math.isfinite(v) and v > 0 for v in scales.values()):
         raise ValueError("缺少有效的视角比例数据，请检查 render.log")
     return scales
@@ -292,6 +295,9 @@ def main():
         log = dest / "render.log"
         report = capture(poc, args, plan, log)
         scales = view_scales(report)
+        plan["cutaway"] = (tmp / "cutaway.png").is_file()
+        if ("LRS_ROOM floorCenter=" in report) != plan["cutaway"]:
+            raise RuntimeError("剖面截图未保存，请检查 render.log")
         (out / "view_scales.json").write_text(json.dumps(scales, indent=2), encoding="utf-8")
         if engine == "sparse":
             stats = re.search(r"SPARSE_VOLUME (.+)", report)

@@ -67,6 +67,8 @@ class Limits(unittest.TestCase):
         self.assertEqual(len(view_scales(log)), 13)
         fix = "\nWIKI_SPIKE_VIEW name=r090_s00_fix scale=1 pxPerBlock=0.75"
         self.assertEqual(view_scales(log + fix)["r090_s00"], 0.75)
+        extra = "\nWIKI_SPIKE_VIEW name=cutaway rot=315 slant=30 scale=1 pxPerBlock=0.82"
+        self.assertEqual(view_scales(log + fix + extra), view_scales(log + fix))
         for bad in ("", log.replace("0.813", "0"), log.replace("r090_s00", "other")):
             with self.assertRaises(ValueError):
                 view_scales(bad)

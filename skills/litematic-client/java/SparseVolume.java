@@ -3,7 +3,6 @@ package io.github.rsegordon.litematic_render;
 import com.pigicial.wikirenderer.render.area.MeshRenderSection;
 import com.pigicial.wikirenderer.render.area.MeshWorldOverrides;
 import com.pigicial.wikirenderer.render.area.WorldBlockMesh;
-import com.pigicial.wikirenderer.render.area.bounds.SingleCuboidMeshBounds;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -26,7 +25,7 @@ import java.util.function.Consumer;
  * 32^3 sections. Only occupied cells and sections are retained. No writes to
  * client chunks, no dependency on the integrated server's view distance.
  */
-public final class SparseVolume extends SingleCuboidMeshBounds {
+public final class SparseVolume extends CutawayBounds {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private final Long2ObjectOpenHashMap<Short2ObjectOpenHashMap<BlockState>> sections =
             new Long2ObjectOpenHashMap<>();
@@ -55,6 +54,7 @@ public final class SparseVolume extends SingleCuboidMeshBounds {
     }
 
     private BlockState state(BlockPos pos) {
+        if (removed(pos)) return AIR;
         var part = sections.get(section(pos.getX(), pos.getY(), pos.getZ()));
         return part == null ? AIR : part.getOrDefault(cell(pos.getX(), pos.getY(), pos.getZ()), AIR);
     }
@@ -150,7 +150,7 @@ public final class SparseVolume extends SingleCuboidMeshBounds {
         return new MeshWorldOverrides(level, this) {
             @Override public BlockState getBlockState(BlockPos pos) { return state(pos); }
             @Override public FluidState getFluidState(BlockPos pos) { return state(pos).getFluidState(); }
-            @Override public BlockEntity getBlockEntity(BlockPos pos) { return entities.get(pos.asLong()); }
+            @Override public BlockEntity getBlockEntity(BlockPos pos) { return removed(pos) ? null : entities.get(pos.asLong()); }
         };
     }
 
@@ -165,6 +165,20 @@ public final class SparseVolume extends SingleCuboidMeshBounds {
                 return from.offset(i & 31, i >> 10, (i >> 5) & 31);
             }
         });
+    }
+
+    @Override void scanFloors(MeshWorldOverrides world) {
+        for (var entry : sections.long2ObjectEntrySet()) {
+            long key = entry.getLongKey();
+            int x = SectionPos.x(key) << 5, y = SectionPos.y(key) << 5, z = SectionPos.z(key) << 5;
+            for (short i : entry.getValue().keySet())
+                consider(world, x+(i&31), y+(i>>10), z+((i>>5)&31));
+        }
+    }
+
+    @Override void openCorner() {
+        super.openCorner();
+        scheduled = false;
     }
 
     public boolean scheduled() { return scheduled; }

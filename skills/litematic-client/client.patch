@@ -1,8 +1,8 @@
 diff --git a/poc/build.gradle b/poc/build.gradle
-index a72e817..a8d3ca4 100644
+index a72e817..f003203 100644
 --- a/poc/build.gradle
 +++ b/poc/build.gradle
-@@ -38,3 +38,19 @@ java {
+@@ -38,3 +38,20 @@ java {
      targetCompatibility = JavaVersion.VERSION_25
      withSourcesJar()
  }
@@ -13,6 +13,7 @@ index a72e817..a8d3ca4 100644
 +    def sparse = project.property('lrsEngine') == 'sparse'
 +    def distance = project.property('lrsDistance')
 +    systemProperty 'lrs.sparse', sparse
++    systemProperty 'lrs.cutaway', project.findProperty('lrsCutaway') != 'off'
 +    systemProperty 'litematic.render.distanceChunks', distance
 +    systemProperty 'litematic.server.viewDistanceChunks', distance
 +    systemProperty 'litematic.render.worldName', 'LitematicRender_Skill'
@@ -169,10 +170,18 @@ index aeeccbc..4a8c088 100644
              // Recreate section geometry with the safe 26.2 path. Unlike
              // resetLevelRenderData(), this waits for the occlusion graph reset
 diff --git a/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java b/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
-index 77994cb..0a869a7 100644
+index 77994cb..424aab7 100644
 --- a/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
 +++ b/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
-@@ -149,6 +149,10 @@ final class WikiSpike {
+@@ -64,6 +64,7 @@ final class WikiSpike {
+     private static long startedAt;
+
+     private static WorldBlockMesh mesh;
++    private static boolean cutaway;
+     private static AreaRenderable area;
+     private static RenderScreen screen;
+
+@@ -149,6 +150,10 @@ final class WikiSpike {
              pollPending();
              if (finished || pending != null) return;
 
@@ -183,7 +192,21 @@ index 77994cb..0a869a7 100644
              WorldBlockMesh.MeshState state = mesh.getMeshState();
              if (state == WorldBlockMesh.MeshState.NEW) {
                  mesh.scheduleRebuild(true);
-@@ -220,6 +224,11 @@ final class WikiSpike {
+@@ -215,11 +220,25 @@ final class WikiSpike {
+             if (waitFrames > 0) { waitFrames--; return; }
+             if (specIndex == 0 && System.currentTimeMillis() < readyWallClockGate) return;
+             if (sortingGated()) return;
++            if (spec.name().equals("cutaway") && !cutaway) {
++                // All 13 originals and the first-view retake have been saved.
++                cutaway = true;
++                ((CutawayBounds) mesh.bounds).openCorner();
++                AreaPropertyBundle.INSTANCE.hideEntities.set(true);
++                mesh.scheduleRebuild(true);
++                waitFrames = INITIAL_SETTLE_FRAMES;
++                return;
++            }
+             if (phase == 0) {
+                 applyAngle(spec);
                  phase = 1;
                  waitFrames = SETTLE_FRAMES;
                  issueProbe("prime:" + spec.name());
@@ -195,15 +218,26 @@ index 77994cb..0a869a7 100644
              } else {
                  issueCapture(spec);
              }
-@@ -246,6 +255,7 @@ final class WikiSpike {
+@@ -246,7 +265,8 @@ final class WikiSpike {
          int z1 = (int) Math.ceil(maxZ) - 1;
 
          mesh = new WorldBlockMesh(client.level,
+-                new SingleCuboidMeshBounds(new BlockPos(x0, y0, z0), new BlockPos(x1, y1, z1)));
 +                SparseVolume.current != null ? SparseVolume.current :
-                 new SingleCuboidMeshBounds(new BlockPos(x0, y0, z0), new BlockPos(x1, y1, z1)));
++                new CutawayBounds(new BlockPos(x0, y0, z0), new BlockPos(x1, y1, z1)));
          area = new AreaRenderable(mesh);
          // The wiki's iterative rescale loop (re-render until the longer side hits
-@@ -301,10 +311,14 @@ final class WikiSpike {
+         // the target) oscillates for extreme-aspect models and can mix scales
+@@ -288,6 +308,8 @@ final class WikiSpike {
+             specs.add(new Spec(firstSpec.name() + "_fix", firstSpec.rotation(), firstSpec.slant()));
+         }
+
++        if (Boolean.getBoolean("lrs.cutaway") && ((CutawayBounds) mesh.bounds).findRoom(mesh.world))
++            specs.add(new Spec("cutaway", 315, 30.0));
+         // 工程图只画方块本体：隐藏信标光柱（-Dlitematic.wikiSpike.hideBeams=false 可恢复）
+         boolean hideBeams = !"false".equalsIgnoreCase(System.getProperty("litematic.wikiSpike.hideBeams", "true"));
+         AreaPropertyBundle.INSTANCE.hideBeaconBeams.set(hideBeams);
+@@ -301,10 +323,14 @@ final class WikiSpike {
          AreaPropertyBundle.INSTANCE.rotation.set(spec.rotation());
          AreaPropertyBundle.INSTANCE.slant.set(spec.slant());
          double override = Double.parseDouble(System.getProperty("litematic.wikiSpike.scaleOverride", "0"));
@@ -220,7 +254,7 @@ index 77994cb..0a869a7 100644
      }
 
      /**
-@@ -345,27 +359,20 @@ final class WikiSpike {
+@@ -345,27 +371,20 @@ final class WikiSpike {
                  sortFutureField = WorldBlockMesh.class.getDeclaredField("sortFuture");
                  sortFutureField.setAccessible(true);
              }
@@ -254,7 +288,16 @@ index 77994cb..0a869a7 100644
          }
          if (sortWaitFrames > 30) {
              System.out.println("WIKI_SPIKE_SORT_DONE waited=" + sortWaitFrames + " frames");
-@@ -501,27 +508,12 @@ final class WikiSpike {
+@@ -435,7 +454,7 @@ final class WikiSpike {
+                 + " attempt=" + (captureAttempts + 1));
+         ExportPathSpec path;
+         if (outDirOverride != null) {
+-            java.nio.file.Path viewsDir = outDirOverride.resolve("views");
++            java.nio.file.Path viewsDir = name.equals("cutaway") ? outDirOverride.getParent() : outDirOverride.resolve("views");
+             try {
+                 java.nio.file.Files.createDirectories(viewsDir);
+             } catch (java.io.IOException ignored) {
+@@ -501,27 +520,12 @@ final class WikiSpike {
          }
      }
 
@@ -305,10 +348,10 @@ index bce453c..21087a1 100644
      "BlockModelLighterCacheMixin",
      "FluidRendererMixin",
 diff --git a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
-index e602d7a..49efdbc 100644
+index e602d7a..9e05c22 100644
 --- a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
 +++ b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
-@@ -23,6 +23,7 @@ from __future__ import annotations
+@@ -23,13 +23,14 @@ from __future__ import annotations
  import argparse
  import json
  import math
@@ -316,6 +359,14 @@ index e602d7a..49efdbc 100644
  import re
  import sys
  import zipfile
+ from pathlib import Path
+
+ import numpy as np
+-from PIL import Image, ImageDraw, ImageFont
++from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+ try:
+     from scipy import ndimage
 @@ -213,10 +214,7 @@ def uniform_view_size(key: str, view_w: int, view_h: int, sheet: dict):
      dims = sheet.get("dims")
      if not dims or key not in VIEW_SPEC_ANGLES:
@@ -388,7 +439,24 @@ index e602d7a..49efdbc 100644
      drop = np.zeros(n + 1, bool)
      drop[1:][sizes < 6] = True
      keep2 = keep & ~drop[lab]
-@@ -910,6 +921,7 @@ def main():
+@@ -764,6 +775,16 @@ def assemble_style(style: str, views, materials, icons, title, author,
+
+     # 视图（10-13: 正投影按各自原始 px/格 等比还原到 k 后居中; axon 沿用统一缩放比例）
+     for key, (x, y, w, h) in sheet["placements"].items():
++        if bp and key == "axon_ul" and "cutaway" in sheet:
++            section = sheet["cutaway"]
++            label = 32 if w >= 150 and h >= 190 else 0
++            scale = min(w / section.width, (h - label) / section.height)
++            size = tuple(max(1, round(n * scale)) for n in section.size)
++            canvas.alpha_composite(section.resize(size, Image.LANCZOS),
++                                   (x + (w-size[0])//2, y + (h-label-size[1])//2))
++            if label:
++                g.text((x + w//2, y + h - 2), "局部剖视", font=cjk_font(21), fill=BP_SUB, anchor="mb")
++            continue
+         im = views[key]
+         target = uniform_view_size(key, im.width, im.height, sheet)
+         if target is not None:
+@@ -910,6 +931,7 @@ def main():
      draw0 = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
      sheet = build_sheet_layout(dims[0], dims[1], dims[2], axon_raw, materials, draw0,
                                 cjk_font(PANEL_BODY_FONT))
@@ -396,3 +464,16 @@ index e602d7a..49efdbc 100644
      print(f"[assemble] dims={dims} k={sheet['k']:.4f} canvas={sheet['canvas_w']}x{sheet['canvas_h']} "
            f"drawing_bottom={sheet['drawing_bottom']}")
      for key, (x, y, w, h) in sheet["placements"].items():
+@@ -921,5 +943,12 @@ def main():
+     bp_views = {k: None for k in views}
+     for k, im in views.items():
+         bp_views[k] = blueprint_effect(im)
++    # Swap one overview corner only. Keep all original views and paired overlays.
++    cutaway = task_dir.parent / "cutaway.png"
++    if cutaway.is_file():
++        with Image.open(cutaway) as im:
++            # Suppress sub-texel detail only in the small cutaway inset.
++            radius = min(0.7, sheet["view_scales"]["r315_s30"] / 58)
++            sheet["cutaway"] = blueprint_effect(im.convert("RGBA").filter(ImageFilter.GaussianBlur(radius)))
+     bp_full = assemble_style("blueprint", bp_views, materials, icons, title, author, True, sheet)
+     bp_nm = assemble_style("blueprint", bp_views, materials, icons, title, author, False, sheet)

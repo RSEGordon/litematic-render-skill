@@ -38,3 +38,19 @@ class PatchedProject(unittest.TestCase):
             outline = assembler["blueprint_effect"](solid)
             self.assertEqual(outline.getbbox(), (0, 0, 511, 21))
             self.assertEqual(outline.getpixel((250, 10))[3], 0)
+
+            # A cutaway replaces only the first corner in the blue composite.
+            views = {"axon_ul": solid, "axon_ur": solid}
+            sheet = dict(canvas_w=780, canvas_h_no_materials=700, drawing_bottom=600,
+                         max_span=20, k=2, placements={"axon_ul": (90, 220, 220, 200),
+                                                      "axon_ur": (420, 220, 220, 200)})
+            def pixels(style):
+                return np.array(assembler["assemble_style"](style, views, [], [], "test",
+                                                           "", False, sheet))
+            original, paper = pixels("blueprint"), pixels("paper")
+            sheet["cutaway"] = outline
+            changed = np.any(original != pixels("blueprint"), axis=2)
+            self.assertTrue(changed[220:420, 90:310].any())
+            changed[220:420, 90:310] = False
+            self.assertFalse(changed.any())
+            self.assertTrue(np.array_equal(paper, pixels("paper")))

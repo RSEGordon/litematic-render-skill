@@ -1,6 +1,6 @@
 ---
 name: litematic-client
-description: 在 Windows 或 Linux 的独立 Minecraft Java 客户端中把 .litematic 渲染成 13 个视角、纸图、透明蓝图和备货清单。适合本地出图、多区域投影、超长或超过 3000 万格的模型，以及服务上传返回 413 后改走本地的场景。
+description: 在 Windows 或 Linux 的独立 Minecraft Java 客户端中把 .litematic 渲染成 13 个视角、纸图、自动局部剖视蓝图和备货清单。适合本地出图、多区域投影、超长或超过 3000 万格的模型，以及服务上传返回 413 后改走本地的场景。
 ---
 
 # 本地客户端渲染
@@ -12,6 +12,12 @@ python scripts/render.py "/path/to/model.litematic" "/path/to/output"
 python scripts/render.py "/path/to/model.litematic" --inspect
 python scripts/render.py "/path/to/model.litematic" "/path/to/out4k" --capture-size 4096
 ```
+
+## 蓝图局部剖视
+
+默认 `--cutaway auto`。客户端检测到靠近模型中部的连续 3×3×3 净空时，会检查下方地面、上方顶盖和至少三面围合。每侧在 48 格内取九条射线，至少六条遇到完整碰撞方块才算围合。找不到合适空间就保留原图。用 `--cutaway off` 关闭。
+
+命中后在原视角拍完时临时隐藏靠近镜头的一角和普通实体，补拍一张。只有两张蓝色总图的左上角改为局部剖视。检查 `render_meta.json` 的 `cutaway`，日志中命中时 total=15，否则仍为 14。透明单图始终与彩色单图一一对应。无顶、镂空或狭窄空间可能跳过，封闭空腔也可能触发。
 
 ## 选择渲染方式
 
@@ -33,7 +39,7 @@ python scripts/render.py "/path/to/model.litematic" "/path/to/out4k" --capture-s
 
 确认退出码为 0，核对 `render_meta.json` 中的尺寸、模式和 `mesh` 统计。检查长边两端、正反方向、透明件及首视角。需要确认告示牌文字、箱体联接或实体外观时，放大局部核对。不要用材料总数代替画面验收。
 
-- `views/` 含 13 张裁边后的彩色原图。首视角会重拍，日志 total=14 正常。`view_scales.json` 给出每个视角的实际像素/格。
+- `views/` 含 13 张裁边后的彩色原图。首视角会重拍。`view_scales.json` 给出每个视角的实际像素/格。
 - 优先展示 `*_overview_paper.png` 和 `*_overview.png`。两者均有 `_no_materials` 版。10 组 `mcoo_*_paper.png` 彩色图与同名去掉 `_paper` 的透明白线图可直接叠合。
 - 材料见 `*_materials_only.png`、`materials_detail_*.png`、`materials.json`、`icons/` 和 `*_备货清单.xlsx`。工作簿最多 699 行，更多材料以 JSON 为准。容器内容和普通实体列在“其他”下，并计入备货总件数。稀疏模式的实际非空气方块数见 `render_meta.json` 的 `mesh.blocks`。
 - 报告输出路径、耗时和警告。失败时看 `render.log` 末尾、`RENDER_ERROR` 和 `WIKI_SPIKE`，不要将部分文件当成完整结果。日志含本机路径，分享前脱敏。
