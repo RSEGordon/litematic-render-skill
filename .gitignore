@@ -1,0 +1,12 @@
+CODEX_TASK.md
+build/
+run/
+logs/
+.gradle/
+.venv/
+__pycache__/
+*.jar
+*.litematic
+*.log
+.env*
+output/
