@@ -1,104 +1,45 @@
-# 投影渲染技能验收记录
+# 大投影客户端验收记录
 
-2026-12-29 · [RSEGordon/litematic-render-skill](https://github.com/RSEGordon/litematic-render-skill) · MIT
+本次从 `litematic-render-skill` 的 `184592c` 开始，固定读取 `litematic_render` 的 `0640d58`。补丁随客户端技能分发，只应用到临时副本。服务版、生产代码和日常游戏实例均未修改。
 
-## 路线与隔离
+## Windows 实测
 
-山风科技提出的纯 Python / ModernGL 方案适合探索大范围预览，但按建议中的说明，方块实体、光照和告示牌文字会有取舍。本次保留 Minecraft 26.2、Fabric、WikiRenderer 2.5.3 和上游 2.0.1 组版器，未测试替代渲染器。
+机器为 RTX 4070，64 GiB 系统内存。使用 JDK 25.0.5.1、Python 3.13.9、Minecraft 26.2、Fabric Loader 0.19.3、Fabric API 0.158.0+26.2 和 WikiRenderer 2.5.3+26.2。最终大样本使用 requirements.txt 指定的版本，游戏堆上限 6 GiB。以下记录是本机单次端到端时间，包含启动、网格、截图、组版和文件校验。Gradle 缓存已预热，主机同时有其他负载。
 
-客户端技能免去 combined 部署、HTTP 上传大小限制和服务队列。上游 Git 仓库只用来读取已公开提交，临时项目独立构建和运行。生产工作树另有未提交的图标分页与蓝图缩放修改，未复制或发布。服务技能只访问本机回环地址。本次没有修改生产项目、正式任务或服务进程。公开 main 从独立根提交开始，交接文件未进入公开历史。
+| 输入 | 包围盒格数 | 非空气方块 | 路径 / 截图档 | 时间 | 验收 |
+| --- | ---: | ---: | --- | ---: | --- |
+| 194×201×770 合成测试件 | 30,025,380 | 424,284 | sparse / 4096 | 110.0 s | 13 张原图、888 个非空网格分区、两端颜色、容器与清单通过 |
+| 1282×256×771 真实投影，10 个区域 | 253,036,032 | 1,000,468 | sparse / 2048 | 81.9 s | 13 张原图、3692 个分区、58 种材料逐项一致 |
+| 50×12×2117 真实线路，4 个区域 | 1,270,200 | 6,364 | sparse / 4096 | 82.5 s | 13 张原图、136 个分区、158 个方块实体、1 个展示框注册成功 |
+| 13×6×6 双区域覆盖测试 | 468 | 37 | sparse / 2048 | 71.1 s | 重叠 2 格，保留 2 个容器，共 59 件备货 |
+| 8×2×1 玻璃板 | 16 | 8 | world / 2048 | 68.9 s | 13 张原图、两个区块均加载、玻璃板各 4 件 |
 
-## A · 真实客户端
+**未取得 PIXEL MAX 原投影**。第一行是自行生成的非对称测试件，匹配描述中的尺寸、方块数和 319 项调色板，使用三轴负 Size。它不代表原机结构、方块实体负载或耗时。该次测试自动从 GitHub 取上游固定提交，其余使用本地上游和 Gradle 离线缓存。所有客户端均记录 `GLFW_VISIBLE=0`。本次未在 Linux 上重跑新版。
 
-在仓库根目录运行。样本为 556 字节。验收使用已有 Gradle 缓存的独立副本，JDK 25.0.1、Python 3.11.15、Xvfb 和 Mesa llvmpipe。复现时将路径换为自己的输入和缓存，输出目录必须为空。
+## 检查内容
+
+- 客户端收到的远景雾会让大范围结构变成一片浅蓝，虽然 PNG 非空且清单正确。离屏绘图期间改用 FogMode.NONE，并在结束时恢复原状态。复测俯视图可见两排五列的十个子图和外框。现场另用 NumPy 按位解包源文件，独立统计并比对了 58 项材料。
+- 负尺寸测试件的两张相向侧视图均为 3810×994。两侧的红、蓝标记位置相反，高度方向正确。独立源数组与 15 项方块材料一致。箱中 7 颗钻石列在“其他”下，备货合计 424,291 件。工作簿表头按件数标注，不能将此数直接当作非空气方块数。
+- 2117 格线路的两张侧视原图均为 3810×22。最左和最右 12 列各有 56、26 个非透明像素，反向视图分别为 26、56。两个端点均在画面内。极细的长线路在施工图缩略图中会损失细节。
+- 透明网格按机位排序后再提交一帧，避免在显卡上传完成前截图。首张仍按上游逻辑重拍，日志 14 次保存最终得到 13 个不同视角。
+- 组版按每个视角实际记录的像素/格缩放。蓝图对原分辨率分条提线，保留重叠行并在透明边界补邻域。测试比较了分条和整图结果。另用双区域样本检查了 10 对图的 40 条边，贴边轮廓均保留。
+- 双区域测试使用后写非空气方块覆盖，空气不清除已有方块。原容器的 32 个金锭已被覆盖，最终清单只包含存留的 17 颗绿宝石和 5 颗钻石及 37 件方块材料。
+- 检查了 PNG、工作簿 XML、材料行、公式和重算标记。备货表的合计表头调整后，对既有测试输出重新执行了工作簿规范化和 openpyxl 核验，未在 Excel 桌面端执行重算。游戏使用离线测试身份，日志中可能出现账户证书请求失败，以上样本均正常完成。
+
+## 复现
+
+在仓库根目录设置 JDK 25 和 Python 环境。运行单元测试时设置环境变量 `LRS_TEST_REPO` 指向含固定提交的本地上游 Git 仓库，即可一并检查补丁和蓝图拼接。未设置时仅跳过这一项。实测共 11 项通过。
 
 ```bash
-export JAVA_HOME=/opt/java/jdk-25.0.1 GRADLE_USER_HOME="$HOME/.cache/lrs-test"
-unset DISPLAY
-time python3 skills/litematic-client/scripts/render.py \
-  "$HOME/litematic_render_tasks/raw/极简3X3电梯_电梯.litematic" \
-  /tmp/lrs-final --repo ../litematic_render --offline
+python -m pip install -r skills/litematic-client/requirements.txt requests openpyxl
+python -m unittest discover -s tests -v
+python tests/make_large_sample.py span.litematic
+python skills/litematic-client/scripts/render.py span.litematic --inspect
+python skills/litematic-client/scripts/render.py span.litematic span-out --capture-size 4096
+python tests/check_large_sample.py span-out
+python tests/check_sample.py span-out
 ```
 
-首次试跑在 /tmp/lrs-check1 用时 134.5 秒，出现 SORT_FORCE，随后 SORT_DONE，首张重拍。检查纸图、蓝图缩略图可见电梯结构和材料面板。第二次在 /tmp/lrs-acceptance 用时 81.4 秒。额外读取工作簿发现上游公式重复等号、旧缓存和总计范围过短，现由客户端脚本规范化公式、清除公式缓存并开启打开时重算。以下为修正后重新实跑的输出。
+`span.litematic` 和 `span-out` 请使用新路径。下载依赖时的内存开销、系统驱动、显存、透明面、普通实体和方块实体数量都会影响耗时。客户端继续使用原版方块模型与 WikiRenderer，未引入第二套模型解析器。定制方块、依赖真实世界邻域的方块实体、文字及动态效果仍需逐案验收。保留 384 格高度限制和 699 行备货模板限制。
 
-```text
-尺寸 (5, 7, 5)，Xvfb，日志 /tmp/lrs-final/render.log
-提示：上游触发排序等待上限，请核对透明方块和首视角
-完成 13/13，纸图、蓝图、材料面板及备货清单已验证，耗时 136.9s
-
-real	2m17.171s
-user	0m11.850s
-sys	0m0.528s
-```
-
-最终日志出现 SORT_FORCE 后一秒即为 SORT_DONE。人工检查了首视角和纸图缩略图，玻璃可见。以下附加校验需要 openpyxl。逐行比对材料名、数量和 JSON，并检查公式及重算标志。
-
-```console
-$ python3 tests/check_sample.py /tmp/lrs-final
-views 13 {(1362, 1770), (1124, 1399), (1904, 1904), (1124, 1540)}
-materials 6 56 C2 =B2/64 I2 =SUM(B2:B700) recalc True
-$ (cd /tmp/lrs-final && ls *_overview*.png *_materials_only.png *.xlsx)
-极简3X3电梯_电梯_materials_only.png
-极简3X3电梯_电梯_overview.png
-极简3X3电梯_电梯_overview_no_materials.png
-极简3X3电梯_电梯_overview_paper.png
-极简3X3电梯_电梯_overview_paper_no_materials.png
-极简3X3电梯_电梯_备货清单.xlsx
-$ grep -E 'BUILD SUCCESSFUL|CHUNK_DISTANCE_CONFIG|sheets written' /tmp/lrs-final/render.log
-CHUNK_DISTANCE_CONFIG clientRender=32 serverView=32 serverSimulation=32 effectiveView=32 safety=2
-BUILD SUCCESSFUL in 2m 8s
-[assemble] sheets written ((2539, 2665))
- ```
-
-## B · 生产服务只读
-
-```console
-$ python3 skills/litematic-service/scripts/service.py
-GET list 200
-GET status 200 failed
-```
-
-两次 GET 都成功。failed 是抽到的历史任务本身的状态。没有发起上传、重试或下载。上传、轮询、ZIP 下载和 413 处理仅用模拟响应测试。
-
-## 限制与测试
-
-```console
-$ python3 -m unittest discover -s tests 2>&1 | tail -5
-..
-----------------------------------------------------------------------
-Ran 6 tests in 0.006s
-
-OK
-$ for s in skills/*; do python3 ~/.codex/skills/.system/skill-creator/scripts/quick_validate.py "$s"; done
-Skill is valid!
-Skill is valid!
-$ PYTHONPATH=skills/litematic-client/scripts python3 -c 'from render import check_size; check_size((194,201,770))'
-```
-
-最后一条的异常末行如下。
-
-```text
-ValueError: 194×201×770 共 30,025,380 格，超过 30,000,000 格上限，请分区导出
-```
-
-保留联合包围盒 3000 万格、高度 384 格和 32 区块半径限制。大样本仅复现尺寸判断，没有实际载入 3000 万格世界。运行时覆盖通过只验证了小样本，未实测超视距的大投影。没有在空缓存主机完整下载游戏资产。另用脚本 project() 验证 GitHub 固定提交可拉取并提取 gradlew 和 fabric.mod.json。工作簿经 openpyxl 校验，未在 Excel 桌面端重算。
-
-## 发布检查
-
-第一次推送后执行以下命令，后续提交补充了工作簿修正、测试和本报告。
-
-```console
-$ gh repo view RSEGordon/litematic-render-skill --json url,visibility
-{"url":"https://github.com/RSEGordon/litematic-render-skill","visibility":"PUBLIC"}
-$ gh api repos/RSEGordon/litematic-render-skill/commits/main --jq '.sha'
-9463bbc65d419b77ec3e1021f5cb179c6252dc60
-$ gh api repos/RSEGordon/litematic-render-skill/contents --jq '.[].name'
-.gitignore
-LICENSE
-README.md
-skills
-tests
-```
-
-公开仓库只跟踪源码、说明、依赖清单、测试和许可。用 `git ls-tree -rl HEAD` 可复核路径和字节数，用 `git status --short` 检查工作树。未提交游戏资源、样本、输出、日志、缓存或凭据。
+旧版本的 Linux 小样本、工作簿及本地服务只读验收见 [184592c 的原始记录](https://github.com/RSEGordon/litematic-render-skill/blob/184592c59430e1ddaaa7a00c808eb9abb4d40bd8/REPORT.md)。
