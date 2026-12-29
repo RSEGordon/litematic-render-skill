@@ -170,7 +170,7 @@ index aeeccbc..4a8c088 100644
              // Recreate section geometry with the safe 26.2 path. Unlike
              // resetLevelRenderData(), this waits for the occlusion graph reset
 diff --git a/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java b/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
-index 77994cb..424aab7 100644
+index 77994cb..d04e302 100644
 --- a/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
 +++ b/poc/src/main/java/io/github/rsegordon/litematic_render/WikiSpike.java
 @@ -64,6 +64,7 @@ final class WikiSpike {
@@ -297,7 +297,24 @@ index 77994cb..424aab7 100644
              try {
                  java.nio.file.Files.createDirectories(viewsDir);
              } catch (java.io.IOException ignored) {
-@@ -501,27 +520,12 @@ final class WikiSpike {
+@@ -445,6 +464,7 @@ final class WikiSpike {
+             path = ExportPathSpec.forced(OUT_ROOT, name);
+         }
+         try {
++            DepthEdges.arm(CAPTURE_SIZE, spec.slant() == 30);
+             pending = RenderableDispatcher
+                     .drawIntoImage(screen, area, 1.0f, elapsedMs(), CAPTURE_SIZE, true, null)
+                     .thenCompose(img -> {
+@@ -454,6 +474,8 @@ final class WikiSpike {
+                             System.out.println("WIKI_SPIKE_BLANK result for " + name);
+                             return CompletableFuture.completedFuture((File) null);
+                         }
++                        DepthEdges.save(outDir().getParent().resolve("depth"), name,
++                                img.getWidth(), img.getHeight());
+                         // 2026-10-14 反预乘修正: 渲染器将"预乘 alpha"的半透明像素直接写进 PNG,
+                         // 40% 透明的白色玻璃被存成 (98,100,102) 暗灰(看起来"没渲染出来"),
+                         // 蓝图滤镜因暗玻璃配暗背景对比度过低出现"线条细甚至不见"。
+@@ -501,27 +523,12 @@ final class WikiSpike {
          }
      }
 
@@ -348,10 +365,10 @@ index bce453c..21087a1 100644
      "BlockModelLighterCacheMixin",
      "FluidRendererMixin",
 diff --git a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
-index e602d7a..9e05c22 100644
+index e602d7a..a3ad14f 100644
 --- a/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
 +++ b/poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py
-@@ -23,13 +23,14 @@ from __future__ import annotations
+@@ -23,6 +23,7 @@ from __future__ import annotations
  import argparse
  import json
  import math
@@ -359,15 +376,16 @@ index e602d7a..9e05c22 100644
  import re
  import sys
  import zipfile
- from pathlib import Path
-
+@@ -31,6 +32,8 @@ from pathlib import Path
  import numpy as np
--from PIL import Image, ImageDraw, ImageFont
-+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+ from PIL import Image, ImageDraw, ImageFont
 
++from blueprint_lines import annotate, blueprint_effect, header_space, sheet_view
++
  try:
      from scipy import ndimage
-@@ -213,10 +214,7 @@ def uniform_view_size(key: str, view_w: int, view_h: int, sheet: dict):
+ except Exception:  # pragma: no cover
+@@ -213,10 +216,7 @@ def uniform_view_size(key: str, view_w: int, view_h: int, sheet: dict):
      dims = sheet.get("dims")
      if not dims or key not in VIEW_SPEC_ANGLES:
          return None
@@ -379,7 +397,7 @@ index e602d7a..9e05c22 100644
      s = sheet["k"] / px_per_block
      return max(1, int(math.floor(view_w * s + 0.5))), max(1, int(math.floor(view_h * s + 0.5)))
 
-@@ -319,6 +317,10 @@ MCOO_NAMES = {
+@@ -319,6 +319,10 @@ MCOO_NAMES = {
  _DEJAVU = "/usr/share/fonts/truetype/dejavu"
  _CJK_REG = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
  _CJK_BOLD = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
@@ -390,7 +408,7 @@ index e602d7a..9e05c22 100644
  _font_cache: dict = {}
 
 
-@@ -326,6 +328,7 @@ def latin_font(size: int, bold: bool = False):
+@@ -326,6 +330,7 @@ def latin_font(size: int, bold: bool = False):
      key = ("latin", size, bold)
      if key not in _font_cache:
          _font_cache[key] = ImageFont.truetype(
@@ -398,65 +416,128 @@ index e602d7a..9e05c22 100644
              f"{_DEJAVU}/{'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'}", size)
      return _font_cache[key]
 
-@@ -367,17 +370,25 @@ def fit_text(draw: ImageDraw.ImageDraw, value: str, font, max_w: float) -> str:
+@@ -365,49 +370,6 @@ def fit_text(draw: ImageDraw.ImageDraw, value: str, font, max_w: float) -> str:
+     return value[:end] + suffix
 
- # ---------------- 蓝图转换（旧 blueprintEffect 复刻，参数 A 版） ----------------
- def blueprint_effect(img: Image.Image) -> Image.Image:
-+    # Preserve the source pixel grid for both the sheet and transparent overlays.
-+    # Ten extra rows cover blur, convolution, dilation and the <6 pixel speck filter.
-+    result = Image.new("RGBA", img.size)
-+    for top in range(0, img.height, 384):
-+        end = min(top + 384, img.height)
-+        first, last = max(0, top - 10), min(img.height, end + 10)
-+        # Captures are tightly cropped. A transparent halo preserves the outer
-+        # silhouette even for an entirely solid, flat-coloured projection.
-+        strip = _blueprint_strip(img.crop((-3, first - 3, img.width + 3, last + 3)))
-+        result.paste(strip.crop((3, top - first + 3, img.width + 3, end - first + 3)), (0, top))
-+    return result
-+
-+
-+def _blueprint_strip(img: Image.Image) -> Image.Image:
-     a = np.array(img.convert("RGBA"), np.float32)
-     alpha = a[..., 3:4] / 255.0
-     ac = a[..., 3].copy()
-     rgb = a[..., :3] * alpha + 255.0 * (1 - alpha)
-     rgb = 255.0 * np.power(np.clip(rgb, 0, 255) / 255.0, 1.0 / 2.5)
+
+-# ---------------- 蓝图转换（旧 blueprintEffect 复刻，参数 A 版） ----------------
+-def blueprint_effect(img: Image.Image) -> Image.Image:
+-    a = np.array(img.convert("RGBA"), np.float32)
+-    alpha = a[..., 3:4] / 255.0
+-    ac = a[..., 3].copy()
+-    rgb = a[..., :3] * alpha + 255.0 * (1 - alpha)
+-    rgb = 255.0 * np.power(np.clip(rgb, 0, 255) / 255.0, 1.0 / 2.5)
 -    if img.width > 1536:
 -        im2 = Image.fromarray(rgb.astype(np.uint8)).resize(
 -            (1536, round(rgb.shape[0] * 1536 / rgb.shape[1])), Image.LANCZOS)
 -        rgb = np.array(im2, np.float32)
 -        ac = np.array(Image.fromarray(ac.astype(np.uint8)).resize(
 -            (1536, round(ac.shape[0] * 1536 / ac.shape[1])), Image.LANCZOS), np.float32)
-     gray = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
-     box = ndimage.uniform_filter(gray, size=3)
-     sm = gray * 0.959 + box * 0.041
-@@ -398,7 +409,7 @@ def blueprint_effect(img: Image.Image) -> Image.Image:
-     keep_a = strong_a | (weak_a & ndimage.binary_dilation(strong_a, np.ones((3, 3))))
-     keep = keep | keep_a
-     lab, n = ndimage.label(keep, np.ones((3, 3)))
+-    gray = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+-    box = ndimage.uniform_filter(gray, size=3)
+-    sm = gray * 0.959 + box * 0.041
+-    sx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], np.float32)
+-    sy = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], np.float32)
+-    gx = ndimage.convolve(sm, sx, mode="nearest")
+-    gy = ndimage.convolve(sm, sy, mode="nearest")
+-    mag = np.minimum(255, (np.abs(gx) + np.abs(gy)) / 4.0)
+-    strong = mag >= 16
+-    weak = (mag >= 5) & ~strong
+-    keep = strong | (weak & ndimage.binary_dilation(strong, np.ones((3, 3))))
+-    # V152+: 半透明亮色（玻璃等）合白底后对比度≈0 → 用 alpha 通道补一路边缘
+-    ax = ndimage.convolve(ac, sx, mode="nearest")
+-    ay = ndimage.convolve(ac, sy, mode="nearest")
+-    mag_a = np.minimum(255, (np.abs(ax) + np.abs(ay)) / 4.0)
+-    strong_a = mag_a >= 16
+-    weak_a = (mag_a >= 5) & ~strong_a
+-    keep_a = strong_a | (weak_a & ndimage.binary_dilation(strong_a, np.ones((3, 3))))
+-    keep = keep | keep_a
+-    lab, n = ndimage.label(keep, np.ones((3, 3)))
 -    sizes = ndimage.sum(keep, lab, range(1, n + 1))
-+    sizes = np.bincount(lab.ravel(), minlength=n + 1)[1:]
-     drop = np.zeros(n + 1, bool)
-     drop[1:][sizes < 6] = True
-     keep2 = keep & ~drop[lab]
-@@ -764,6 +775,16 @@ def assemble_style(style: str, views, materials, icons, title, author,
+-    drop = np.zeros(n + 1, bool)
+-    drop[1:][sizes < 6] = True
+-    keep2 = keep & ~drop[lab]
+-    out = np.zeros((*keep2.shape, 4), np.uint8)
+-    out[keep2] = (255, 255, 255, 255)
+-    out[keep2 & (mag < 16) & (mag_a < 16)] = (255, 255, 255, 150)
+-    return Image.fromarray(out, "RGBA")
+-
+-
+ # ---------------- 图标图集切片 ----------------
+ def slice_icons(atlas_path, item_count: int, columns: int = 20):
+     """从 ItemAtlas 图集按网格位置切出每个物品图标（行主序）。返回 list[Image] 或 None。"""
+@@ -722,6 +684,21 @@ def load_views(views_dir: Path):
+     return views
+
+
++def overview_views(views, sheet):
++    result = {}
++    for key, (x, y, w, h) in sheet["placements"].items():
++        source = views[key]
++        if key == "axon_ul" and "cutaway" in sheet:
++            source = sheet["cutaway"]
++            scale = min(w / source.width, h / source.height)
++            size = tuple(max(1, round(n * scale)) for n in source.size)
++        else:
++            size = uniform_view_size(key, source.width, source.height, sheet) or (w, h)
++        name = "cutaway" if key == "axon_ul" and "cutaway" in sheet else VIEW_FILES[key]
++        result[key] = sheet_view(source, size, BP_BG, sheet.get("depth", {}).get(name))
++    return result
++
++
+ def assemble_style(style: str, views, materials, icons, title, author,
+                    include_materials: bool, sheet: dict) -> Image.Image:
+     bp = style == "blueprint"
+@@ -744,6 +721,11 @@ def assemble_style(style: str, views, materials, icons, title, author,
+         g.rectangle((0, gy, canvas_w - 1, gy + step - 1), fill=grid + (255,))
+
+     # 标题 / 副标题（与旧版同基线公式）
++    if bp and sheet.get("dims"):
++        room = canvas_w - 2*MARGIN - header_space(canvas_w)
++        title = fit_text(g, title, cjk_font(round(34*S), True), room)
++        if author:
++            author = fit_text(g, author, cjk_font(round(20*S)), room-32)
+     g.text((MARGIN, MARGIN + round(34 * S) + round(4 * S)), title,
+            font=cjk_font(round(34 * S), bold=True), fill=title_color, anchor="ls")
+     if author:
+@@ -753,25 +735,27 @@ def assemble_style(style: str, views, materials, icons, title, author,
+     # 比例尺（niceScaleBar，每格 k 像素）
+     blocks = nice_scale_bar(sheet["max_span"])
+     bar_px = _jround(blocks * sheet["k"])
+-    bar_x, bar_y = MARGIN, drawing_bottom + round(45 * S)
++    bar_x, bar_y = MARGIN, drawing_bottom + (87 if bp else round(45 * S))
+     bar_color = (255, 255, 255) if bp else (0, 0, 0)
+     g.line((bar_x, bar_y, bar_x + bar_px, bar_y), fill=bar_color, width=3)
+     tick = round(8 * S)
+     g.line((bar_x, bar_y - tick, bar_x, bar_y + tick), fill=bar_color, width=3)
+     g.line((bar_x + bar_px, bar_y - tick, bar_x + bar_px, bar_y + tick), fill=bar_color, width=3)
+-    g.text((bar_x, bar_y - round(14 * S)), f"{blocks} blocks",
+-           font=latin_font(round(19 * S)), fill=bar_color, anchor="ls")
++    g.text((bar_x, bar_y - round(14 * S)), f"{blocks} 格" if bp else f"{blocks} blocks",
++           font=(cjk_font if bp else latin_font)(round(19 * S)), fill=bar_color, anchor="ls")
 
      # 视图（10-13: 正投影按各自原始 px/格 等比还原到 k 后居中; axon 沿用统一缩放比例）
      for key, (x, y, w, h) in sheet["placements"].items():
-+        if bp and key == "axon_ul" and "cutaway" in sheet:
-+            section = sheet["cutaway"]
-+            label = 32 if w >= 150 and h >= 190 else 0
-+            scale = min(w / section.width, (h - label) / section.height)
-+            size = tuple(max(1, round(n * scale)) for n in section.size)
-+            canvas.alpha_composite(section.resize(size, Image.LANCZOS),
-+                                   (x + (w-size[0])//2, y + (h-label-size[1])//2))
-+            if label:
-+                g.text((x + w//2, y + h - 2), "局部剖视", font=cjk_font(21), fill=BP_SUB, anchor="mb")
-+            continue
          im = views[key]
-         target = uniform_view_size(key, im.width, im.height, sheet)
-         if target is not None:
-@@ -910,6 +931,7 @@ def main():
+-        target = uniform_view_size(key, im.width, im.height, sheet)
+-        if target is not None:
+-            im2 = im.resize(target, Image.LANCZOS)
+-            canvas.alpha_composite(im2, (x + (w - im2.width) // 2, y + (h - im2.height) // 2))
++        if bp:
++            # Already matched to the slot before edge detection.
++            im2 = im
+         else:
+-            im2 = im.resize((w, h), Image.LANCZOS)
+-            canvas.alpha_composite(im2, (x, y))
++            target = uniform_view_size(key, im.width, im.height, sheet)
++            im2 = im.resize(target or (w, h), Image.LANCZOS)
++        canvas.alpha_composite(im2, (x + (w - im2.width) // 2, y + (h - im2.height) // 2))
++    if bp:
++        annotate(g, sheet, (cjk_font, latin_font), bar_x + bar_px)
+
+     # 材料面板
+     if include_materials and materials:
+@@ -910,6 +894,7 @@ def main():
      draw0 = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
      sheet = build_sheet_layout(dims[0], dims[1], dims[2], axon_raw, materials, draw0,
                                 cjk_font(PANEL_BODY_FONT))
@@ -464,16 +545,40 @@ index e602d7a..9e05c22 100644
      print(f"[assemble] dims={dims} k={sheet['k']:.4f} canvas={sheet['canvas_w']}x{sheet['canvas_h']} "
            f"drawing_bottom={sheet['drawing_bottom']}")
      for key, (x, y, w, h) in sheet["placements"].items():
-@@ -921,5 +943,12 @@ def main():
-     bp_views = {k: None for k in views}
-     for k, im in views.items():
-         bp_views[k] = blueprint_effect(im)
-+    # Swap one overview corner only. Keep all original views and paired overlays.
+@@ -918,9 +903,24 @@ def main():
+     # 1) 纸图 + 蓝图（含/不含材料）
+     paper_full = assemble_style("paper", views, materials, icons, title, author, True, sheet)
+     paper_nm = assemble_style("paper", views, materials, icons, title, author, False, sheet)
+-    bp_views = {k: None for k in views}
+-    for k, im in views.items():
+-        bp_views[k] = blueprint_effect(im)
++    # The smaller sheet and full-size overlays have different line weights.
 +    cutaway = task_dir.parent / "cutaway.png"
 +    if cutaway.is_file():
 +        with Image.open(cutaway) as im:
-+            # Suppress sub-texel detail only in the small cutaway inset.
-+            radius = min(0.7, sheet["view_scales"]["r315_s30"] / 58)
-+            sheet["cutaway"] = blueprint_effect(im.convert("RGBA").filter(ImageFilter.GaussianBlur(radius)))
++            sheet["cutaway"] = im.convert("RGBA")
++    sheet["depth"] = {}
++    for key, name in list(VIEW_FILES.items()) + [("cutaway", "cutaway")]:
++        mask = task_dir.parent / "depth" / (name + ".png")
++        ref = sheet.get("cutaway") if key == "cutaway" else views[key]
++        if mask.is_file() and ref is not None:
++            try:
++                with Image.open(mask) as im:
++                    if im.size == ref.size:
++                        sheet["depth"][name] = im.convert("L")
++            except OSError as e:
++                print(f"[assemble] depth skipped for {name}: {e}")
++    print(f"[assemble] depth masks matched: {len(sheet['depth'])}")
++    bp_views = overview_views(views, sheet)
      bp_full = assemble_style("blueprint", bp_views, materials, icons, title, author, True, sheet)
      bp_nm = assemble_style("blueprint", bp_views, materials, icons, title, author, False, sheet)
+
+@@ -948,6 +948,7 @@ def main():
+     for key, fname in VIEW_FILES.items():
+         name = MCOO_NAMES[key]
+         views[key].save(task_dir / f"mcoo_{name}_paper.png")
+-        bp_views[key].save(task_dir / f"mcoo_{name}.png")
++        depth = sheet["depth"].get(VIEW_FILES[key])
++        blueprint_effect(views[key], depth=depth).save(task_dir / f"mcoo_{name}.png")
+
+     print("[assemble] done")

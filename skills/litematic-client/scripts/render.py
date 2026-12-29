@@ -94,6 +94,7 @@ def project(tmp, repo):
     poc = tmp / "poc"
     shutil.copytree(SKILL / "java", poc / "src/main/java/io/github/rsegordon/litematic_render",
                     dirs_exist_ok=True)
+    shutil.copyfile(SKILL / "scripts/blueprint_lines.py", poc / "tools/litematic_render_ui/blueprint_lines.py")
     return poc
 
 
@@ -296,6 +297,10 @@ def main():
         report = capture(poc, args, plan, log)
         scales = view_scales(report)
         plan["cutaway"] = (tmp / "cutaway.png").is_file()
+        plan["depth_views"] = sum((tmp / "depth" / f"{name}.png").is_file() for name in VIEWS)
+        if plan["depth_views"] < len(VIEWS):
+            print(f"提示：{plan['depth_views']}/13 个原始视角读到深度，缺失的视角按颜色和透明度提线。",
+                  file=sys.stderr)
         if ("LRS_ROOM floorCenter=" in report) != plan["cutaway"]:
             raise RuntimeError("剖面截图未保存，请检查 render.log")
         (out / "view_scales.json").write_text(json.dumps(scales, indent=2), encoding="utf-8")
