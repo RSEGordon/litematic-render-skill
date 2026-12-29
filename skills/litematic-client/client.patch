@@ -51,7 +51,7 @@ index aeeccbc..4a8c088 100644
 +            com.mojang.blaze3d.systems.RenderSystem.setShaderFog(savedFog);
 +        }
      }
- 
+
      private static float renderTargetAspect(Minecraft client) {
 @@ -224,7 +235,7 @@ public final class OffscreenRenderer {
              }
@@ -175,7 +175,7 @@ index 77994cb..0a869a7 100644
 @@ -149,6 +149,10 @@ final class WikiSpike {
              pollPending();
              if (finished || pending != null) return;
- 
+
 +            if (SparseVolume.current != null && SparseVolume.current.buildError != null) {
 +                fail("sparse mesh error: " + SparseVolume.current.buildError);
 +                return;
@@ -197,7 +197,7 @@ index 77994cb..0a869a7 100644
              }
 @@ -246,6 +255,7 @@ final class WikiSpike {
          int z1 = (int) Math.ceil(maxZ) - 1;
- 
+
          mesh = new WorldBlockMesh(client.level,
 +                SparseVolume.current != null ? SparseVolume.current :
                  new SingleCuboidMeshBounds(new BlockPos(x0, y0, z0), new BlockPos(x1, y1, z1)));
@@ -218,7 +218,7 @@ index 77994cb..0a869a7 100644
 +                + " slant=" + spec.slant() + " scale=" + scale
 +                + " pxPerBlock=" + (SparseVolume.viewScale * CAPTURE_SIZE / 2.0));
      }
- 
+
      /**
 @@ -345,27 +359,20 @@ final class WikiSpike {
                  sortFutureField = WorldBlockMesh.class.getDeclaredField("sortFuture");
@@ -232,7 +232,7 @@ index 77994cb..0a869a7 100644
              return false;
          }
      }
- 
+
 -    /**
 -     * Sort gate for action points: waits for the async transparency re-sort to
 -     * finish, but forces through after ~60s of frames so a leaked/hung sort
@@ -257,7 +257,7 @@ index 77994cb..0a869a7 100644
 @@ -501,27 +508,12 @@ final class WikiSpike {
          }
      }
- 
+
 -    /** Sample a sparse grid; a capture with almost no non-zero pixels is blank. */
 +    // Distant parts can be much thinner than the old sampling grid.
      private static boolean isBlank(NativeImage img) {
@@ -285,7 +285,7 @@ index 77994cb..0a869a7 100644
 +                if ((img.getPixel(x, y) >>> 24) != 0) return false;
 +        return true;
      }
- 
+
      private static void allDone() {
 diff --git a/poc/src/main/resources/litematic_render_poc.mixins.json b/poc/src/main/resources/litematic_render_poc.mixins.json
 index bce453c..21087a1 100644
@@ -327,7 +327,7 @@ index e602d7a..49efdbc 100644
 +    px_per_block = sheet["view_scales"][VIEW_FILES[key]]
      s = sheet["k"] / px_per_block
      return max(1, int(math.floor(view_w * s + 0.5))), max(1, int(math.floor(view_h * s + 0.5)))
- 
+
 @@ -319,6 +317,10 @@ MCOO_NAMES = {
  _DEJAVU = "/usr/share/fonts/truetype/dejavu"
  _CJK_REG = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
@@ -337,8 +337,8 @@ index e602d7a..49efdbc 100644
 +    _CJK_REG = str(win_fonts / "msyh.ttc")
 +    _CJK_BOLD = str(win_fonts / "msyhbd.ttc")
  _font_cache: dict = {}
- 
- 
+
+
 @@ -326,6 +328,7 @@ def latin_font(size: int, bold: bool = False):
      key = ("latin", size, bold)
      if key not in _font_cache:
@@ -346,9 +346,9 @@ index e602d7a..49efdbc 100644
 +            str(win_fonts / ("arialbd.ttf" if bold else "arial.ttf")) if os.name == "nt" else
              f"{_DEJAVU}/{'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'}", size)
      return _font_cache[key]
- 
+
 @@ -367,17 +370,25 @@ def fit_text(draw: ImageDraw.ImageDraw, value: str, font, max_w: float) -> str:
- 
+
  # ---------------- 蓝图转换（旧 blueprintEffect 复刻，参数 A 版） ----------------
  def blueprint_effect(img: Image.Image) -> Image.Image:
 +    # Preserve the source pixel grid for both the sheet and transparent overlays.
