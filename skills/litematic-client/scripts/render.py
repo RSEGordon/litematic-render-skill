@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Litematic Render | RSEGordon / Mcoo
 """Render one schematic in a disposable copy of the pinned Fabric project."""
 import argparse
 import json

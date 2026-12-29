@@ -1,3 +1,4 @@
+// Litematic Render | RSEGordon / Mcoo
 package io.github.rsegordon.litematic_render;
 
 import com.mojang.blaze3d.opengl.GlTexture;

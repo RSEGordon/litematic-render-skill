@@ -1,3 +1,4 @@
+# Litematic Render | RSEGordon / Mcoo
 """White linework and sheet annotations for the 2.0.1 client assembler."""
 from functools import lru_cache
 import math

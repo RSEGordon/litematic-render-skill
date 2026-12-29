@@ -1,3 +1,4 @@
+// Litematic Render | RSEGordon / Mcoo
 package io.github.rsegordon.litematic_render;
 
 import com.pigicial.wikirenderer.render.area.MeshWorldOverrides;
