@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -53,6 +54,22 @@ def project(tmp, repo):
                                "poc/tools/litematic_render_ui/assemble_sheet_2.0.1.py"])
     sp.run(["tar", "-x", "-C", tmp], input=archive, check=True)
     return tmp / "poc"
+
+
+def normalize_workbook(folder):
+    """OOXML stores formulas without '='. Drop stale template results."""
+    book, = folder.glob("*_备货清单.xlsx")
+    fixed = book.with_suffix(".tmp")
+    with zipfile.ZipFile(book) as source, zipfile.ZipFile(fixed, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "xl/worksheets/sheet1.xml":
+                data = data.replace(b"<f>=", b"<f>").replace(b"SUM(B2:B76)", b"SUM(B2:B700)")
+                data = re.sub(rb"</f><v>[^<]*</v>", b"</f>", data)
+            elif entry.filename == "xl/workbook.xml":
+                data = data.replace(b'fullCalcOnLoad="0"', b'fullCalcOnLoad="1"')
+            target.writestr(entry, data)
+    fixed.replace(book)
 
 
 def verify(folder):
@@ -156,6 +173,7 @@ def main():
             sp.run([sys.executable, assembler, "--task-dir", out, f"--title={src.stem}",
                     f"--author={author}", "--dimensions", "x".join(map(str, size))],
                    check=True, stdout=stream, stderr=sp.STDOUT)
+        normalize_workbook(out)
         shutil.copytree(out, dest, dirs_exist_ok=True)
         verify(dest)
     print(f"完成 13/13，纸图、蓝图、材料面板及备货清单已验证，耗时 {time.monotonic()-start:.1f}s")
