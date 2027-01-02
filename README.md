@@ -1,19 +1,38 @@
 # Litematic Render Skills
 
-在本机把 Minecraft Java 版 `.litematic` 投影渲染成 13 个视角、纸图、蓝图和备货清单。
+把 Minecraft Java 版 `.litematic` 投影变成 13 个视角、纸图、蓝图和备货清单。它适合需要出图、核对大结构或把投影交给其他 Agent 继续处理的场景。
 
-| 用途 | 选择 | 文件去向 |
+> **运行前请注意**　仓库包含 Skill、脚本和补丁，不包含 Minecraft、模组、Gradle 二进制文件或示例投影。首次运行需要联网准备上游工程和游戏资源。
+
+## 先选一种运行方式
+
+| 你要做什么 | 使用 | 任务和文件去向 |
 | --- | --- | --- |
 | 常规出图、超大模型、长距离线路或多区域合并 | [本地客户端](skills/litematic-client/SKILL.md) | 独立临时项目，成品写入指定目录 |
 | 已部署 combined，需要复用队列或取回已有任务 | [本地服务](skills/litematic-service/SKILL.md) | 本机服务的持久任务列表 |
 
-客户端会根据模型自动选择渲染方式。大投影直接从 NBT 向 WikiRenderer 提供非空气方块，仍由 Minecraft 26.2 生成图像。包围盒可以超过 3000 万格，远端结构无需在玩家视距内加载。实测包含 1282×256×771 的十区域投影和长 2117 格的线路。**高度仍限 384 格**，可用内存、显存和模型复杂度会影响能否完成。combined 的上传限制保持原样。
+## 30 秒开始
 
-蓝图沿用原来的十视图版式。六个正投影和四个角视图配有图名，坐标正负号表示观察者所在的一侧。图上只标一组外廓尺寸，单位为格。检测到适合展示的内部空间时，左上角会自动换成局部剖视。用 `--cutaway off` 可以保留完整轴测图。剖视和标注都只出现在蓝色总图上。
+Windows PowerShell 最小路径如下。把示例路径换成本机的 JDK 和投影文件。
+
+```powershell
+$env:JAVA_HOME = 'D:\path\to\jdk-25'
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r skills/litematic-client/requirements.txt
+.\.venv\Scripts\python.exe skills/litematic-client/scripts/render.py 'D:\models\示例.litematic' 'D:\renders\示例'
+```
+
+输出目录应为空或尚未创建。只想先检查范围和资源用量时，运行：
+
+```powershell
+.\.venv\Scripts\python.exe skills/litematic-client/scripts/render.py 'D:\models\示例.litematic' --inspect
+```
+
+安装到 Agent 时，整体复制所需的 `skills/litematic-*` 目录，并保留目录内的补丁、Java 源码和脚本。完整的 Linux、服务版和环境要求见下面的安装章节。
 
 ## 安装和使用
 
-准备 Python 3.11–3.13、Git、tar、JDK 25 和 OpenGL。首次运行需要联网准备上游工程、Gradle 和游戏资源。下载完整仓库后，在根目录运行。安装到 agent 时，整体复制所需的 `skills/litematic-*` 目录，保留目录内部的补丁、Java 源码和脚本。
+准备 Python 3.11–3.13、Git、tar、JDK 25 和 OpenGL。下载完整仓库后，在根目录运行。首次运行需要联网准备上游工程、Gradle 和游戏资源。
 
 Windows PowerShell 使用微软雅黑和 Arial。将示例路径换成本机的 JDK 和投影文件。
 
@@ -34,7 +53,13 @@ python -m pip install -r skills/litematic-client/requirements.txt
 python skills/litematic-client/scripts/render.py ./example.litematic ./output
 ```
 
-输出目录应为空或尚未创建。想先查看范围和资源用量，可运行 `python skills/litematic-client/scripts/render.py ./example.litematic --inspect`，该命令不启动游戏。使用服务版只需安装 `requests`，在仓库根目录运行 `python skills/litematic-service/scripts/service.py` 可做只读检查。
+想先查看范围和资源用量，可运行 `python skills/litematic-client/scripts/render.py ./example.litematic --inspect`，该命令不启动游戏。使用服务版只需安装 `requests`，在仓库根目录运行 `python skills/litematic-service/scripts/service.py` 可做只读检查。
+
+## 输出和渲染边界
+
+客户端会根据模型自动选择渲染方式。大投影直接从 NBT 向 WikiRenderer 提供非空气方块，仍由 Minecraft 26.2 生成图像。包围盒可以超过 3000 万格，远端结构无需在玩家视距内加载。实测包含 1282×256×771 的十区域投影和长 2117 格的线路。**高度仍限 384 格**，可用内存、显存和模型复杂度会影响能否完成。combined 的上传限制保持原样。
+
+蓝图沿用原来的十视图版式。六个正投影和四个角视图配有图名，坐标正负号表示观察者所在的一侧。图上只标一组外廓尺寸，单位为格。检测到适合展示的内部空间时，左上角会自动换成局部剖视。用 `--cutaway off` 可以保留完整轴测图。剖视和标注都只出现在蓝色总图上。
 
 ## 尺寸与清晰度
 
